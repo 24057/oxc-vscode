@@ -2,6 +2,7 @@ import { strictEqual } from "assert";
 import { runExecutable } from "../../client/tools/lsp_helper";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
+import { WORKSPACE_FOLDER } from "../test-helpers.js";
 
 suite("runExecutable", () => {
   const originalPlatform = process.platform;
@@ -113,6 +114,46 @@ suite("runExecutable", () => {
     strictEqual(result.command, "/custom/node/bin/node");
     strictEqual(result.args?.[0], "/path/to/server.js");
     strictEqual(result.args?.[1], "--lsp");
+  });
+
+  test("should resolve relative setting paths against the first workspace folder", async () => {
+    const result = await runExecutable(
+      {
+        path: "/path/to/packages/app/node_modules/vite-plus/bin/vp",
+        loader: "node",
+        args: ["lint"],
+        cwd: "/path/to/packages/app",
+      },
+      false,
+      "./tools/node",
+      "./tools/tsgolint",
+    );
+
+    const firstFolder = WORKSPACE_FOLDER.uri.fsPath;
+    strictEqual(result.command, path.join(firstFolder, "tools", "node"));
+    strictEqual(
+      result.options?.env?.OXLINT_TSGOLINT_PATH,
+      path.join(firstFolder, "tools", "tsgolint"),
+    );
+  });
+
+  test("should not change PATH for a relative node path", async () => {
+    const binary = { path: "/path/to/server.js", loader: "node" } as const;
+
+    const withoutNodePath = await runExecutable(binary);
+    const withRelativeNodePath = await runExecutable(binary, false, "./tools/node");
+
+    strictEqual(withRelativeNodePath.options?.env?.PATH, withoutNodePath.options?.env?.PATH);
+  });
+
+  test("should look up a bare node name on PATH", async () => {
+    const result = await runExecutable(
+      { path: "/path/to/server.js", loader: "node" },
+      false,
+      "node24",
+    );
+
+    strictEqual(result.command, "node24");
   });
 
   test("should use 'execPath' with ELECTRON_RUN_AS_NODE", async () => {

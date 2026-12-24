@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import * as path from "node:path";
 import { env } from "node:process";
@@ -95,8 +95,8 @@ export function clearWorkspacePackageJsonNodeModulesCache(): void {
 /**
  * Search for the binary in all workspaces' node_modules/.bin directories.
  * If multiple workspaces contain the binary, the first one found is returned.
- * With `vitePlusCommand`, `vite-plus` in the workspace subfolders is used when the binary is found
- * nowhere else, and the `node_modules/.bin` directories next to it are not searched.
+ * With `vitePlusCommand`, the `node_modules/.bin` directories next to a `vite-plus` found by
+ * `searchNestedVitePlusBins` are not searched.
  */
 export async function searchProjectNodeModulesBin(
   binaryName: string,
@@ -139,8 +139,6 @@ export async function searchProjectNodeModulesBin(
     );
     return { path: resolvedPath, loader: "node" };
   } catch {}
-
-  return nestedVitePlusBins[0];
 }
 
 /**
@@ -155,14 +153,24 @@ export function searchVitePlusBin(
     return undefined;
   }
 
-  try {
-    // `bin/vp` is a Node.js script, which avoids package manager shims in `node_modules/.bin`.
-    const vpPath = replaceTargetFromMainToBin(
-      require.resolve("vite-plus", { paths: folders }),
-      "vp",
-    );
-    return { path: vpPath, loader: "node", args: [command] };
-  } catch {}
+  for (const folder of folders) {
+    // `require.resolve` also finds a hoisted `vite-plus` from a folder that does not exist, e.g. one
+    // still listed in a `.code-workspace` file, and the server cannot start in such a folder.
+    if (!existsSync(folder)) {
+      continue;
+    }
+    try {
+      // `bin/vp` is a Node.js script, which avoids package manager shims in `node_modules/.bin`.
+      const vpPath = replaceTargetFromMainToBin(
+        require.resolve("vite-plus", { paths: [folder] }),
+        "vp",
+      );
+      // `vp` exits with "Package not found in workspace" when neither its working directory nor a
+      // parent has a package.json, which can be the case for the first workspace folder.
+      return { path: vpPath, loader: "node", args: [command], cwd: folder };
+    } catch {}
+  }
+  return undefined;
 }
 
 function isInsideFolder(folder: string, dir: string): boolean {
@@ -174,18 +182,16 @@ function isInsideFolder(folder: string, dir: string): boolean {
 /**
  * Sorts the directories by the workspace folder that contains them (in the order of `folders`),
  * then by the depth from that folder, then by path.
- * `workspace.findFiles` returns the files in no particular order, and the depth of an absolute path
- * would depend on where each workspace folder is on the disk.
+ * `workspace.findFiles` returns the files in no particular order.
  * @internal exported for testing
  */
 export function sortByWorkspaceFolderAndDepth(dirs: string[], folders: string[]): string[] {
   const keyedDirs = dirs.map((dir) => {
     const folderIndex = folders.findIndex((folder) => isInsideFolder(folder, dir));
-    const relative = folderIndex === -1 ? dir : path.relative(folders[folderIndex], dir);
     return {
       dir,
       folderIndex: folderIndex === -1 ? folders.length : folderIndex,
-      depth: relative.split(path.sep).length,
+      depth: dir.split(path.sep).length,
     };
   });
   keyedDirs.sort(
@@ -236,12 +242,13 @@ export async function searchNestedVitePlusBins(
     }
     try {
       const vpPath = replaceTargetFromMainToBin(vitePlusPackageJsons[index], "vp");
-      // `vp` exits with "Package not found in workspace" when started outside a package.
-      return [{ path: vpPath, loader: "node", args: [command], cwd: dir }];
-    } catch {
-      // A broken install (e.g. without the `vp` bin) is skipped, and its `node_modules/.bin` is searched.
-      return [];
-    }
+      if (existsSync(vpPath)) {
+        // `vp` exits with "Package not found in workspace" when started outside a package.
+        return [{ path: vpPath, loader: "node", args: [command], cwd: dir }];
+      }
+    } catch {}
+    // A broken install (e.g. without the `vp` bin) is skipped, and its `node_modules/.bin` is searched.
+    return [];
   });
 }
 

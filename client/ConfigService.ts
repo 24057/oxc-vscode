@@ -3,6 +3,7 @@ import { DiagnosticPullMode } from "vscode-languageclient";
 import {
   BinarySearchResult,
   searchGlobalNodeModulesBin,
+  searchNestedVitePlusBins,
   searchEnvPath,
   searchProjectNodeModulesBin,
   searchSettingsBin,
@@ -143,6 +144,7 @@ export class ConfigService implements IDisposable {
       searchVitePlusBin(vitePlusCommand) ??
       (await searchProjectNodeModulesBin(defaultBinaryName, vitePlusCommand)) ??
       (await searchYarnPnpBin(defaultBinaryName)) ??
+      (await searchNestedVitePlusBins(vitePlusCommand))[0] ??
       (await searchGlobalNodeModulesBin(defaultBinaryName)) ??
       (await searchEnvPath(defaultBinaryName))
     );

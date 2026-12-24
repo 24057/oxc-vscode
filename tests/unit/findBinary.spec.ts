@@ -194,6 +194,33 @@ suite("findBinary", () => {
       strictEqual(result?.path, vpPath);
       strictEqual(result?.loader, "node");
       deepStrictEqual(result?.args, ["lint"]);
+      strictEqual(result?.cwd, tmpDir);
+    });
+
+    test("should run vp in the workspace folder it is resolved from", () => {
+      const withoutVitePlus = path.join(tmpDir, "docs");
+      const first = path.join(tmpDir, "first");
+      const second = path.join(tmpDir, "second");
+      mkdirSync(withoutVitePlus);
+      const vpPath = installFakeVitePlus(first);
+      installFakeVitePlus(second);
+
+      const result = searchVitePlusBin("lint", [withoutVitePlus, first, second]);
+
+      strictEqual(result?.path, vpPath);
+      strictEqual(result?.cwd, first);
+    });
+
+    test("should skip a workspace folder that does not exist", () => {
+      const vpPath = installFakeVitePlus(tmpDir);
+      const removed = path.join(tmpDir, "packages", "removed");
+      const existing = path.join(tmpDir, "packages", "app");
+      mkdirSync(existing, { recursive: true });
+
+      const result = searchVitePlusBin("lint", [removed, existing]);
+
+      strictEqual(result?.path, vpPath);
+      strictEqual(result?.cwd, existing);
     });
 
     test("should find vp hoisted to an ancestor", () => {
@@ -201,7 +228,10 @@ suite("findBinary", () => {
       const pkgDir = path.join(tmpDir, "packages", "app");
       mkdirSync(pkgDir, { recursive: true });
 
-      strictEqual(searchVitePlusBin("fmt", [pkgDir])?.path, vpPath);
+      const result = searchVitePlusBin("fmt", [pkgDir]);
+
+      strictEqual(result?.path, vpPath);
+      strictEqual(result?.cwd, pkgDir);
     });
 
     test("should return undefined when vite-plus is not installed", () => {
@@ -357,6 +387,18 @@ suite("findBinary", () => {
       strictEqual(result?.cwd, toFsPath(packageDir));
     });
 
+    test("should try the next nested package when the vp file is missing", async () => {
+      const brokenPackageDir = path.join(tmp.root, "packages", "broken-vite-plus-app");
+      rmSync(createNestedPackage(brokenPackageDir, true)!);
+      const packageDir = path.join(tmp.root, "packages", "nested", "vite-plus-app");
+      const vpPath = createNestedPackage(packageDir, true)!;
+
+      const [result] = await searchNestedVitePlusBins("lint");
+
+      strictEqual(result?.path, toFsPath(vpPath));
+      strictEqual(result?.cwd, toFsPath(packageDir));
+    });
+
     test("should not use vite-plus hoisted above a nested package without its own", async () => {
       installFakeVitePlus(path.join(tmp.root, "packages"));
       createNestedPackage(path.join(tmp.root, "packages", "app"), false);
@@ -390,6 +432,7 @@ suite("findBinary", () => {
         path.join(packageDir, "package.json"),
         JSON.stringify({ name: "app", bin: "./cli.js" }),
       );
+      writeFileSync(path.join(packageDir, "cli.js"), "");
       mkdirSync(path.join(packageDir, "node_modules", "vite-plus"), { recursive: true });
 
       deepStrictEqual(await searchNestedVitePlusBins("lint"), []);
